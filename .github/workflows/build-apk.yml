@@ -1,32 +1,62 @@
 name: 构建安卓APK
 on:
+  workflow_dispatch:
   push:
     branches: [ main, master ]
-  workflow_dispatch:
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: 解压工程压缩包
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 准备工程文件（自动解压 zip）
         run: |
-          ZIP=$(find . -maxdepth 1 -name "*.zip" | head -1)
-          echo "压缩包: $ZIP"
-          unzip -o "$ZIP" -d . -x ".github/*"
-      - uses: actions/setup-node@v4
+          echo "===== 根目录内容 ====="
+          ls -la
+          if [ ! -f package.json ]; then
+            ZIP=$(find . -maxdepth 3 -name "*.zip" -not -path "./.git/*" | head -1)
+            echo "找到压缩包: $ZIP"
+            if [ -z "$ZIP" ]; then
+              echo "::error::既没有 package.json，也没有找到 zip，请上传工程文件或工程 zip"
+              exit 1
+            fi
+            mkdir -p _unzipped
+            unzip -o "$ZIP" -d _unzipped -x ".github/*" || true
+            PKG=$(find _unzipped -name package.json -not -path "*/node_modules/*" | head -1)
+            if [ -z "$PKG" ]; then
+              echo "::error::压缩包里没有 package.json，请上传完整工程 zip"
+              exit 1
+            fi
+            cp -a "$(dirname "$PKG")"/. .
+          fi
+          ls -la
+
+      - name: 安装 Node.js 22
+        uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - uses: actions/setup-java@v4
+          node-version: '22'
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-      - run: npm install
-      - run: npx cap sync android
-      - run: chmod +x android/gradlew
-      - name: 构建 APK
+
+      - name: 安装依赖
+        run: npm install --no-audit --no-fund
+
+      - name: 同步 Capacitor 资源
+        run: npx cap sync android
+
+      - name: 构建 Debug APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: 上传 APK
+        uses: actions/upload-artifact@v4
         with:
           name: 因子编辑器-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
